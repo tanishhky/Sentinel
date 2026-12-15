@@ -1,108 +1,75 @@
-# Sentinel
+<p align="center">
+  <img src=".github/readme/banner.svg" width="100%" alt="Sentinel. One read-only terminal for PinSight and DriftEdge: option chains, flagged flow, the paper-trader race and live logs. It does not trade and produces no signals.">
+</p>
 
-**Unified read-only dashboard for PinSight + DriftEdge research platforms.**
+<p align="center">
+  <img src="https://img.shields.io/static/v1?label=backend&message=FastAPI&color=2A2140&labelColor=0B0A11&style=flat-square" alt="FastAPI">
+  <img src="https://img.shields.io/static/v1?label=frontend&message=vanilla%20JS%20%2B%20Chart.js&color=2A2140&labelColor=0B0A11&style=flat-square" alt="Vanilla JS and Chart.js">
+  <img src="https://img.shields.io/static/v1?label=mode&message=read%20only&color=2A2140&labelColor=0B0A11&style=flat-square" alt="Read only">
+  <img src="https://img.shields.io/static/v1?label=install&message=PWA&color=2A2140&labelColor=0B0A11&style=flat-square" alt="Installable as a PWA">
+</p>
 
-Sentinel is a thin viewing layer over the data accumulated by [PinSight](https://github.com/tanishhky/PinSight) (0DTE options) and [DriftEdge](https://github.com/tanishhky/DriftEdge) (prediction markets). It reads from their Parquet stores and JSONL log streams, and presents everything in a Bloomberg-terminal-styled web UI.
+<p align="center">
+  <a href="https://www.tanishkyadav.me/projects/pinsight">PinSight</a> ·
+  <a href="https://www.tanishkyadav.me/projects/driftedge">DriftEdge</a> ·
+  <a href="./ARCHITECTURE.md">Architecture</a> ·
+  <a href="./CONTRACT-SPEC.md">Contract spec</a>
+</p>
+
+Sentinel is a thin viewing layer over the data that [PinSight](https://github.com/tanishhky/PinSight) (0DTE options) and [DriftEdge](https://github.com/tanishhky/DriftEdge) (prediction markets) accumulate. It reads their Parquet stores and JSONL log streams and shows everything in one amber-on-black terminal.
 
 **Sentinel does not trade. Sentinel does not produce signals. Sentinel only shows.**
 
-**Sentinel does NOT contain any code from PinSight or DriftEdge.** Both projects live in their own repos at `~/Documents/SecondBrain/GitHub/PinSight` and `~/Documents/SecondBrain/GitHub/DriftEdge`. Sentinel references them by filesystem path via environment variables and reads their Parquet/JSONL artifacts. See [`ARCHITECTURE.md`](./ARCHITECTURE.md) for the contract that keeps the three repos cleanly separated.
+## How it works
 
-## Status
+<p align="center"><img src=".github/readme/pipeline.svg" width="100%" alt="Architecture: PinSight and DriftEdge write files in their own repos; Sentinel finds them through environment variables, serves them through read-only FastAPI routes, and renders a terminal that refreshes every 5 seconds."></p>
 
-**v0.7 shipped (2026-06-02):** 5-trader race (Kelly / Equal / Vol-Wt / VolHarvest / Resolution), RETURNS tab with 4-mode chart (abs / % bankroll / Closed-Closed / Open-Open), floating ⓘ tooltips explaining each return formula, per-agent risk/distribution cards with colored borders, single-line compact log rows, near-certain market filter (drops ask ≤ 0.05 or ≥ 0.95), PWA manifest + service worker for one-click install.
+Sentinel contains **no code from PinSight or DriftEdge.** Both live in their own repos; Sentinel finds their data and logs through environment variables and reads only their artifacts. [`ARCHITECTURE.md`](./ARCHITECTURE.md) states the contract that keeps the three repos separate.
 
-> **Note (2026-06):** the **Resolution** trader in DriftEdge is now **quarantined** (default off) after an audit found it had no edge (it bought YES on any near-resolution market with no probability estimate and bled badly). It still appears in Sentinel's schema and colors but sits idle until re-enabled with a real signal. DriftEdge's paper ledgers were reset at the same time, so equity curves start fresh. The PinSight readers were also made schema-tolerant and NaN-safe (a missing column or NaN quote no longer 500s a tab), and the return-% computation was corrected.
-
-**v0.6 shipped (2026-06-01):** Two-level tabbed navigation, Bloomberg Amber theme, ET timezones everywhere, cache-busted static assets, clickable market detail modal, all closed positions with ET timestamps, BY CATEGORY panel, system health page, mark-to-market equity curve, NEWS tab with VADER sentiment scoring.
-
-**Operationally:** the project lives at `~/Documents/SecondBrain/GitHub/Sentinel/`. A launchd job auto-starts the FastAPI server on login. Open <http://127.0.0.1:8765> — or install as a desktop app (see [PWA install](#pwa-install) below).
-
-## UI structure
+## Views
 
 ```
-[DASHBOARD]   home — cross-system KPIs + 5-trader equity curve
-[PINSIGHT]
-  └─ CHAIN     latest SPY chain snapshot, IV, volumes
-  └─ FLAGS     informed-flow candidates (vol/OI ≥ 1)
-  └─ LOGS      live PinSight JSONL stream
-[DRIFTEDGE]
-  └─ PAPER     5-trader race — equity curve, open/closed positions, per-agent risk cards
-  └─ RETURNS   4-mode return chart (abs / % bankroll / Closed-Closed / Open-Open)
-  └─ MARKETS   top Polymarket + Kalshi markets, yes-price histogram
-  └─ BOOKS     orderbook polling liveness per market
-  └─ LOGS      live DriftEdge JSONL stream
-[SENTINEL]
-  └─ HEALTH    process status, log/data sizes, recent events
+DASHBOARD     cross-system KPIs and the paper-trader equity curve
+PINSIGHT
+  CHAIN       latest SPY chain snapshot, IV, volumes
+  FLAGS       informed-flow candidates (vol/OI at least 1)
+  LOGS        live PinSight JSONL stream
+DRIFTEDGE
+  PAPER       trader race: equity curve, open and closed positions, per-agent risk cards
+  RETURNS     four return modes: absolute, % of bankroll, closed-on-closed, open-on-open
+  MARKETS     top Polymarket and Kalshi markets, yes-price histogram
+  BOOKS       orderbook polling liveness per market
+  LOGS        live DriftEdge JSONL stream
+SENTINEL
+  HEALTH      process status, log and data sizes, recent events
 ```
 
-Auto-refresh every 5 s on every tab.
-
-## Architecture
-
-```
-┌──────────────────────────────────────────────────────────────┐
-│              FastAPI backend (Python)                        │
-│  Reads Parquet from PinSight + DriftEdge data dirs;          │
-│  tails JSONL log dirs; serves /static and /api/* routes.     │
-└──────────────────┬───────────────────────────────────────────┘
-                   │
-                   │ JSON
-                   │
-┌──────────────────▼───────────────────────────────────────────┐
-│        Vanilla HTML + JavaScript + Chart.js (CDN)            │
-│        Bloomberg Amber theme, monospace data, 5s refresh.    │
-└──────────────────────────────────────────────────────────────┘
-```
-
-## Endpoints
+Every tab refreshes every 5 seconds. Readers are schema-tolerant and NaN-safe: a missing column or a NaN quote never breaks a tab.
 
 | Route | Returns |
 |---|---|
-| `GET /api/health` | static config + paths |
+| `GET /api/health` | static config and paths |
 | `GET /api/pinsight/chain` | latest PinSight chain snapshot |
-| `GET /api/pinsight/flags?top=N` | flagged contracts table |
+| `GET /api/pinsight/flags?top=N` | flagged contracts |
 | `GET /api/driftedge/markets?top=N` | top DriftEdge markets by volume |
 | `GET /api/driftedge/books` | orderbook polling liveness |
-| `GET /api/driftedge/paper` | multi-trader summary (open + closed + by-trader + by-venue) |
-| `GET /api/driftedge/paper/equity-history` | per-trader equity time series for the equity-curve chart |
+| `GET /api/driftedge/paper` | multi-trader summary: open, closed, by trader, by venue |
+| `GET /api/driftedge/paper/equity-history` | per-trader equity series |
 | `GET /api/driftedge/price-distribution` | yes-price histogram across active markets |
-| `GET /api/sentinel/health` | system-wide health snapshot (launchd status + log/data sizes) |
-| `GET /api/logs/pinsight` | tail of PinSight JSONL events |
-| `GET /api/logs/driftedge` | tail of DriftEdge JSONL events |
+| `GET /api/sentinel/health` | system health: launchd status, log and data sizes |
+| `GET /api/logs/pinsight` | tail of PinSight events |
+| `GET /api/logs/driftedge` | tail of DriftEdge events |
 
-## Charts
+## Run it
 
-Powered by Chart.js via CDN (no npm). Bloomberg Amber palette:
-
-- **5-trader equity curve** — DASHBOARD and DRIFTEDGE → PAPER. Stepped line per trader, time on x-axis, equity on y-axis.
-- **Returns chart** — DRIFTEDGE → RETURNS. 4 modes: abs ($P&L), pct_bankroll (% of $10k), pct_closed (stepped — closed_pnl / cum_deployed_usd), pct_open (smooth — MTM / open_exposure).
-- **Yes-price distribution** — DRIFTEDGE → MARKETS. Bar histogram in 0.05 bins from 0.00 to 1.00.
-
-## Color palette
-
-```
-Background:  #0a0a0a   (near-black)
-Cards:       #111111
-Primary:     #ff9000   (Bloomberg amber)
-Text:        #ffffff
-Positive:    #00ff88   (terminal green)
-Negative:    #ff4444   (terminal red)
-Muted:       #666666
-
-Trader chart colors:
-  Kelly:       #ff9000   (amber)
-  Equal-Wt:    #00d4ff   (cyan)
-  Vol-Wt:      #ff66cc   (pink-magenta)
-  VolHarvest:  #44ff88   (green)
-  Resolution:  #ff4466   (red-pink)
+```bash
+cp .env.example .env     # point it at the PinSight and DriftEdge data and log folders
+cd backend
+python3 -m venv .venv
+.venv/bin/pip install -e .
+.venv/bin/python -m sentinel.server     # http://127.0.0.1:8765
 ```
 
-Symbology consistency: currency always `$X.XX`, percentages always `+/-X.XXX%`, prediction prices `0.XXX`, positive green, negative red, muted on absent.
-
-## Configuration
-
-`.env` (see `.env.example`):
 ```
 PINSIGHT_DATA_DIR=/path/to/PinSight/data
 PINSIGHT_LOG_DIR=/path/to/PinSight/logs
@@ -111,61 +78,47 @@ DRIFTEDGE_LOG_DIR=/path/to/DriftEdge/logs
 SENTINEL_PORT=8765
 ```
 
-## Running
+`./scripts/launchd/install.sh` starts the server at login. Sentinel also ships a web app manifest and service worker: open it in Chrome, click the install icon in the address bar, and it runs as a standalone app from Launchpad or Spotlight.
 
-Manually:
-```
-cd ~/Documents/SecondBrain/GitHub/Sentinel/backend
-python3 -m venv .venv
-.venv/bin/pip install -e .
-.venv/bin/python -m sentinel.server
-```
+## Design
 
-Then open <http://127.0.0.1:8765>.
+Charts use Chart.js from a CDN (no npm): a stepped equity curve per trader, the four-mode returns chart, and a yes-price histogram in 0.05 bins.
 
-Auto-start on login:
-```
-./scripts/launchd/install.sh
-```
+| Token | Value |
+|---|---|
+| Background | `#0a0a0a` near black, cards `#111111` |
+| Primary | `#ff9000` amber |
+| Positive / negative | `#00ff88` / `#ff4444` |
+| Muted | `#666666` |
 
-## PWA install
+Symbols are consistent everywhere: currency `$X.XX`, percentages `+/-X.XXX%`, prediction prices `0.XXX`, times in ET.
 
-Sentinel ships a web app manifest and service worker so it can be installed as a standalone desktop app — no browser chrome, shows in Launchpad and Spotlight.
+<details>
+<summary><b>Versions and repository layout</b></summary>
 
-**One-time setup:**
-1. Open Chrome and navigate to `http://localhost:8765`
-2. Click the install icon (⊕) in the address bar
-3. Click "Install"
-
-After install, launch via Launchpad or Spotlight ("Sentinel"). The launchd job auto-starts the backend on login, so the app is ready immediately when you open it.
-
-## Repo layout
+- **v0.5** two-level tabs, multi-trader race, equity curve, health page, price distribution.
+- **v0.6** NEWS tab with VADER sentiment, market detail modal, BY CATEGORY panel, ET timestamps.
+- **v0.7** RETURNS tab with four modes, per-agent risk cards, single-line logs, near-certain market filter, PWA install. DriftEdge's Resolution trader was later retired after an audit; it stays in the schema and colors.
+- **Next:** server-sent events in place of log polling, and a searchable log filter.
 
 ```
 Sentinel/
-├── README.md
-├── .gitignore
-├── .env.example
 ├── backend/
 │   ├── pyproject.toml
 │   └── src/sentinel/
-│       ├── __init__.py
 │       ├── config.py
-│       ├── server.py        FastAPI app + routes
-│       ├── readers.py       Parquet + log readers (all per-route logic)
+│       ├── server.py        FastAPI app and routes
+│       ├── readers.py       Parquet and log readers
 │       └── static/          index.html, theme.css, app.js, manifest.json, sw.js, icons/
-├── frontend/                React + Vite version (built later; vanilla is shipped)
-└── scripts/launchd/         install.sh, uninstall.sh, plist
+├── scripts/launchd/         install.sh, uninstall.sh, plist
+├── ARCHITECTURE.md          the three-repo contract
+└── CONTRACT-SPEC.md
 ```
 
-## Roadmap
+</details>
 
-- **v0.5 (shipped)** two-level tabs, multi-trader race view, equity curve, health page, price distribution chart
-- **v0.6 (shipped)** NEWS tab, VADER sentiment, market detail modal, BY CATEGORY panel
-- **v0.7 (shipped)** 5-trader roster, RETURNS tab (4-mode), agent cards, single-line logs, PWA install
-- **v0.8** SSE log streaming (replace polling); searchable log filter
-- **v1.0** React version (when there's a clear reason to migrate)
+License: not yet chosen.
 
-## License
+<br>
 
-TBD (likely MIT).
+<p align="center"><sub>Tanishk Yadav · MS Financial Engineering, New York University · <a href="https://www.tanishkyadav.me">tanishkyadav.me</a></sub></p>
